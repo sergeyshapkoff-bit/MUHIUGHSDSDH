@@ -1,5 +1,3 @@
-const SUPABASE_URL = 'https://zmfepxqnxcvkvdjonzhp.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_secret_cmFa-xmuh8J1VULepR9jcw_madvpv3L';
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -277,30 +275,49 @@ button:disabled{filter:grayscale(.8) brightness(.7);}
 <div id="toast"></div>
 
 <script>
-/* ============================================================
-   SUPABASE + TELEGRAM INIT
-   ============================================================ */
-const SUPABASE_URL = 'https://ВАШ-ПРОЕКТ.supabase.co';
-const SUPABASE_ANON_KEY = 'ВАШ-ANON-КЛЮЧ';
-const SUPABASE_ENABLED = SUPABASE_URL && !SUPABASE_URL.includes('ВАШ') && SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('ВАШ');
+// ВАШИ ДАННЫЕ ИЗ SUPABASE
+const SUPABASE_URL = 'https://zmfepxqncvkdvonjzhp.supabase.co';
+// Ключ из вашего скриншота. Если он обрезан, скопируйте полный из Supabase!
+const SUPABASE_ANON_KEY = 'sb_publishable_nm6XG6Jj0V2-VD7dSHB9tw_TxuMM_'; 
 
-let supabase = null;
-if (SUPABASE_ENABLED) {
-  try { supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY); }
-  catch (e) { console.error('Supabase init failed:', e); }
+const SUPABASE_ENABLED = true;
+let cloudClient = null;
+
+window.addEventListener('error', (e) => {
+  console.error('[GLOBAL ERROR]', e.message, '→', e.filename + ':' + e.lineno);
+});
+window.addEventListener('unhandledrejection', (e) => {
+  console.error('[UNHANDLED REJECTION]', e.reason);
+});
+
+try {
+  cloudClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  console.log('[INIT] Cloud Client created');
+} catch (e) {
+  console.error('[INIT] Supabase init failed:', e);
 }
 
-const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-if (tg) {
-  try { tg.ready(); tg.expand(); tg.setHeaderColor('#0a1a12'); } catch(e){}
-}
-const telegramUserId = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) ? tg.initDataUnsafe.user.id : null;
+let tg = null;
+let telegramUserId = null;
+try {
+  if (window.Telegram && window.Telegram.WebApp) {
+    tg = window.Telegram.WebApp;
+    try { tg.ready(); } catch(e){}
+    try { tg.expand(); } catch(e){}
+    try { tg.setHeaderColor('#0a1a12'); } catch(e){}
+    try {
+      if (tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) {
+        telegramUserId = tg.initDataUnsafe.user.id;
+      }
+    } catch(e){}
+    console.log('[INIT] Telegram detected, user:', telegramUserId || 'anonymous');
+  } else {
+    console.log('[INIT] Not in Telegram (browser mode)');
+  }
+} catch(e) {}
 
 let supabaseReady = false;
 
-/* ============================================================
-   DATA
-   ============================================================ */
 const COLS=14, ROWS=9;
 const PATHS=[
   [{x:-1,y:4},{x:3,y:4},{x:3,y:1},{x:7,y:1},{x:7,y:7},{x:11,y:7},{x:11,y:3},{x:14,y:3}],
@@ -443,9 +460,6 @@ function getGlobalBuffs(){
   return b;
 }
 
-/* ============================================================
-   SAVE
-   ============================================================ */
 const SAVE_KEY='magic_defense_v17';
 const DEFAULT_GEMS={fire:0,ice:0,lightning:0,water:0};
 let save={unlocked:STARTING_TOWERS.slice(),best:0,muted:false,crystals:5,
@@ -500,27 +514,30 @@ ensureSaveDefaults();
 
 async function saveToSupabase(){
   try{ localStorage.setItem(SAVE_KEY,JSON.stringify(save)); }catch(e){}
-  if(!supabaseReady||!supabase||!telegramUserId) return;
+  if(!supabaseReady||!cloudClient||!telegramUserId) return;
   try{
-    const {error}=await supabase.from('game_saves').upsert(
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000));
+    const savePromise = cloudClient.from('game_saves').upsert(
       {telegram_id:telegramUserId,save_data:save,updated_at:new Date().toISOString()},
       {onConflict:'telegram_id'}
     );
-    if(error) throw error;
+    await Promise.race([savePromise, timeout]);
   }catch(err){ console.error('Supabase save error:',err); }
 }
 function persist(){ saveToSupabase(); }
 
 async function loadProgressFromSupabase(){
-  if(!SUPABASE_ENABLED||!supabase||!telegramUserId){
+  if(!SUPABASE_ENABLED||!cloudClient||!telegramUserId){
     ensureSaveDefaults();supabaseReady=true;return;
   }
   let hadData=false;
   try{
-    const {data,error}=await supabase.from('game_saves').select('save_data').eq('telegram_id',telegramUserId).maybeSingle();
-    if(error) throw error;
-    if(data&&data.save_data){
-      save={...save,...data.save_data};
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000));
+    const loadPromise = cloudClient.from('game_saves').select('save_data').eq('telegram_id',telegramUserId).maybeSingle();
+    const result = await Promise.race([loadPromise, timeout]);
+    if(result.error) throw result.error;
+    if(result.data&&result.data.save_data){
+      save={...save,...result.data.save_data};
       hadData=true;
     }
   }catch(err){ console.error('Supabase load error:',err); }
@@ -535,9 +552,6 @@ const getXp=t=>save.towerXp[t]||0;
 const getDevPath=t=>save.devPath[t]||null;
 const getDevLevel=t=>save.devLevel[t]||0;
 
-/* ============================================================
-   SOUND
-   ============================================================ */
 const Sound={
   ctx:null,masterGain:null,noiseBuffer:null,lastShoot:0,
   init(){if(this.ctx)return;try{
@@ -594,9 +608,6 @@ const Sound={
 function ensureAudio(){if(!Sound.ctx)Sound.init();Sound.resume();}
 document.addEventListener('pointerdown',ensureAudio,{passive:true});
 
-/* ============================================================
-   STATE
-   ============================================================ */
 const state={gold:150,lives:20,wave:0,kills:0,
   towers:[],enemies:[],projectiles:[],particles:[],floats:[],pendingSpawns:[],
   spawnQueue:[],spawnTimer:0,spawnInterval:1,waveActive:false,
@@ -1073,9 +1084,6 @@ function draw(){
   ctx.textAlign='center';ctx.textBaseline='middle';
 }
 
-/* ============================================================
-   SKILL TREE CANVAS
-   ============================================================ */
 const stCanvas=document.getElementById('skillTreeCanvas');
 const stCtx=stCanvas.getContext('2d');
 let stCtxData={offsetX:0,offsetY:0,scale:1,selectedNode:null};
@@ -1214,9 +1222,6 @@ stCanvas.addEventListener('pointerup',e=>{
 });
 stCanvas.addEventListener('pointercancel',()=>{stPointerDown=false;});
 
-/* ============================================================
-   UI HELPERS
-   ============================================================ */
 const $=id=>document.getElementById(id);
 const uiGold=$('uiGold'),uiCry=$('uiCry'),uiLives=$('uiLives'),uiWave=$('uiWave');
 const waveBtn=$('waveBtn'),autoBtn=$('autoBtn'),delBtn=$('delBtn'),soundBtn=$('soundBtn'),soundBtnMenu=$('soundBtnMenu');
@@ -1418,9 +1423,6 @@ function deleteTower(t){
   updateHUD();
 }
 
-/* ============================================================
-   DEV TREE
-   ============================================================ */
 let currentDevType=null;
 function openDevTree(type){
   if(!TOWERS[type])return;
@@ -1491,9 +1493,6 @@ function buyDevNode(el,idx){
   if(state.selTower)renderPanel();
 }
 
-/* ============================================================
-   CASE
-   ============================================================ */
 function rollRarity(){
   const r=Math.random()*100;
   let acc=0;
@@ -1559,9 +1558,6 @@ function showCaseResult(drops,gemType){
   $('caseResult').classList.add('on');
 }
 
-/* ============================================================
-   INPUT (GAME)
-   ============================================================ */
 let pointerDown=false,pressStartCell=null,pressStartTower=null;
 function cellFromEvent(ev){
   const rect=canvas.getBoundingClientRect();
@@ -1630,9 +1626,6 @@ function toast(msg){
   toastTimer=setTimeout(()=>el.classList.remove('on'),1600);
 }
 
-/* ============================================================
-   LEVELS
-   ============================================================ */
 function renderLevels(){
   const grid=$('levelsGrid');grid.innerHTML='';
   const worlds={0:'ОБУЧЕНИЕ',1:'МИР 1',2:'МИР 2'};
@@ -1710,9 +1703,6 @@ function gameOver(){
   $('over').classList.add('on');
 }
 
-/* ============================================================
-   EVENT LISTENERS
-   ============================================================ */
 function toggleSound(){
   save.muted=!save.muted;
   persist();
@@ -1773,9 +1763,6 @@ window.addEventListener('resize',()=>{
   if(state.screen==='skillTreeScreen')resizeSkillTree();
 });
 
-/* ============================================================
-   GAME LOOP
-   ============================================================ */
 let lastTime=performance.now();
 function loop(now){
   const dt=Math.min((now-lastTime)/1000,0.05);
@@ -1790,19 +1777,29 @@ function loop(now){
   requestAnimationFrame(loop);
 }
 
-/* ============================================================
-   INIT
-   ============================================================ */
-(async ()=>{
-  await loadProgressFromSupabase();
-  ensureSaveDefaults();
-  state.globalBuffs=getGlobalBuffs();
-  updateMenuStats();
-  updateSoundUI();
-  document.getElementById('loadingOverlay').style.display='none';
-  lastTime=performance.now();
-  requestAnimationFrame(loop);
+(async () => {
+  try {
+    console.log('[INIT] starting...');
+    await loadProgressFromSupabase();
+    ensureSaveDefaults();
+    try { state.globalBuffs = getGlobalBuffs(); } catch(e){ console.error('buffs:', e); }
+    try { updateMenuStats(); } catch(e){ console.error('menuStats:', e); }
+    try { updateSoundUI(); } catch(e){ console.error('soundUI:', e); }
+    console.log('[INIT] ready ✓');
+  } catch(err) {
+    console.error('[INIT] FATAL:', err);
+  } finally {
+    const loading = document.getElementById('loadingOverlay');
+    if (loading) loading.style.display = 'none';
+    lastTime = performance.now();
+    requestAnimationFrame(loop);
+  }
 })();
+
+setTimeout(() => {
+  const loading = document.getElementById('loadingOverlay');
+  if (loading) loading.style.display = 'none';
+}, 3000);
 </script>
 </body>
 </html>
